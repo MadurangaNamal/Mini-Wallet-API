@@ -1,0 +1,6 @@
+@MiniWallet.API_HostAddress = http://localhost:5033
+
+GET {{MiniWallet.API_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
