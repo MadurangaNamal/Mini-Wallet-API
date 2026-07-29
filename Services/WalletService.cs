@@ -51,7 +51,9 @@ public class WalletService : IWalletService
         }
         catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
         {
-            _logger.LogWarning(ex, "Duplicate wallet creation attempt for email {Email} / mobile {Mobile}", email, mobile);
+            _logger.LogWarning(ex, "Duplicate wallet creation attempt for email {Email} / mobile {Mobile}"
+                , email, mobile);
+
             throw new ConflictAppException("A wallet already exists for this email or mobile number.");
         }
 
@@ -86,61 +88,65 @@ public class WalletService : IWalletService
         if (request.Amount <= 0)
             throw new ValidationAppException("Amount must be greater than 0.");
 
-        await using var transaction = await _dbContext.Database.BeginTransactionAsync(ct);
+        var strategy = _dbContext.Database.CreateExecutionStrategy();
 
-        try
+        return await strategy.ExecuteAsync(async () =>
         {
-            var existing = await FindByReferenceAsync(walletId, request.ReferenceId, ct);
+            await using var transaction = await _dbContext.Database.BeginTransactionAsync(ct);
 
-            if (existing is not null)
+            try
             {
-                _logger.LogWarning("Duplicate credit request detected. Reference {ReferenceId} already exists for wallet " +
-                    "{WalletId} (transaction {TransactionId})",
-                    request.ReferenceId, walletId, existing.Id);
+                var existing = await FindByReferenceAsync(walletId, request.ReferenceId, ct);
 
-                await transaction.RollbackAsync(ct);
-                throw new ConflictAppException(
-                    $"A transaction with reference '{request.ReferenceId}' already exists for this wallet " +
-                    $"(transaction id '{existing.Id}'). Duplicate credit request was rejected.");
+                if (existing is not null)
+                {
+                    _logger.LogWarning("Duplicate credit request detected. Reference {ReferenceId} already exists for wallet " +
+                        "{WalletId} (transaction {TransactionId})",
+                        request.ReferenceId, walletId, existing.Id);
+
+                    await transaction.RollbackAsync(ct);
+                    throw new ConflictAppException($"A transaction with reference '{request.ReferenceId}' already exists for this wallet " +
+                        $"(transaction id '{existing.Id}'). Duplicate credit request was rejected.");
+                }
+
+                var wallet = await LockWalletAsync(walletId, ct)
+                    ?? throw new NotFoundException($"Wallet '{walletId}' was not found.");
+
+                var balanceBefore = wallet.Balance;
+                wallet.Balance += request.Amount;
+                wallet.UpdatedAt = DateTime.UtcNow;
+
+                var entry = new WalletTransaction
+                {
+                    Id = Guid.NewGuid(),
+                    WalletId = wallet.Id,
+                    Type = TransactionType.Credit,
+                    Amount = request.Amount,
+                    BalanceBefore = balanceBefore,
+                    BalanceAfter = wallet.Balance,
+                    ReferenceId = request.ReferenceId,
+                    Status = TransactionStatus.Success,
+                    Description = request.Description,
+                    CreatedAt = DateTime.UtcNow
+                };
+
+                _dbContext.WalletTransactions.Add(entry);
+
+                await SaveAndCommitAsync(transaction, ct);
+
+                _logger.LogInformation("Credit transaction {TransactionId} completed for wallet {WalletId}. Balance: {BalanceBefore} -> {BalanceAfter}",
+                    entry.Id, wallet.Id, balanceBefore, wallet.Balance);
+
+                return ToTransactionResponse(entry);
             }
-
-            var wallet = await LockWalletAsync(walletId, ct)
-                ?? throw new NotFoundException($"Wallet '{walletId}' was not found.");
-
-            var balanceBefore = wallet.Balance;
-            wallet.Balance += request.Amount;
-            wallet.UpdatedAt = DateTime.UtcNow;
-
-            var entry = new WalletTransaction
+            catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
             {
-                Id = Guid.NewGuid(),
-                WalletId = wallet.Id,
-                Type = TransactionType.Credit,
-                Amount = request.Amount,
-                BalanceBefore = balanceBefore,
-                BalanceAfter = wallet.Balance,
-                ReferenceId = request.ReferenceId,
-                Status = TransactionStatus.Success,
-                Description = request.Description,
-                CreatedAt = DateTime.UtcNow
-            };
+                _logger.LogWarning(ex, "Unique constraint violation during credit transaction for wallet {WalletId}", walletId);
 
-            _dbContext.WalletTransactions.Add(entry);
-
-            await SaveAndCommitAsync(transaction, ct);
-
-            _logger.LogInformation("Credit transaction {TransactionId} completed for wallet {WalletId}. Balance: {BalanceBefore} -> {BalanceAfter}",
-                entry.Id, wallet.Id, balanceBefore, wallet.Balance);
-
-            return ToTransactionResponse(entry);
-        }
-        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
-        {
-            _logger.LogWarning(ex, "Unique constraint violation during credit transaction for wallet {WalletId}", walletId);
-
-            await SafeRollbackAsync(transaction, ct);
-            return await HandleRaceOnDuplicateReferenceAsync(walletId, request.ReferenceId, ct);
-        }
+                await SafeRollbackAsync(transaction, ct);
+                return await HandleRaceOnDuplicateReferenceAsync(walletId, request.ReferenceId, ct);
+            }
+        });
     }
 
     public async Task<TransactionResponse> DebitAsync(Guid walletId, DebitRequest request, CancellationToken ct)
@@ -151,72 +157,76 @@ public class WalletService : IWalletService
         if (request.Amount <= 0)
             throw new ValidationAppException("Amount must be greater than 0.");
 
-        await using var transaction = await _dbContext.Database.BeginTransactionAsync(ct);
-        try
+        var strategy = _dbContext.Database.CreateExecutionStrategy();
+
+        return await strategy.ExecuteAsync(async () =>
         {
-            var existing = await FindByReferenceAsync(walletId, request.ReferenceId, ct);
+            await using var transaction = await _dbContext.Database.BeginTransactionAsync(ct);
 
-            if (existing is not null)
+            try
             {
-                _logger.LogWarning("Duplicate debit request detected. Reference {ReferenceId} already exists for wallet " +
-                    "{WalletId} (transaction {TransactionId})",
-                    request.ReferenceId, walletId, existing.Id);
+                var existing = await FindByReferenceAsync(walletId, request.ReferenceId, ct);
 
-                await transaction.RollbackAsync(ct);
-                throw new ConflictAppException(
-                    $"A transaction with reference '{request.ReferenceId}' already exists for this wallet " +
-                    $"(transaction id '{existing.Id}'). Duplicate debit request was rejected.");
+                if (existing is not null)
+                {
+                    _logger.LogWarning("Duplicate debit request detected. Reference {ReferenceId} already exists for wallet " +
+                        "{WalletId} (transaction {TransactionId})",
+                        request.ReferenceId, walletId, existing.Id);
+
+                    await transaction.RollbackAsync(ct);
+                    throw new ConflictAppException($"A transaction with reference '{request.ReferenceId}' already exists for this wallet " +
+                        $"(transaction id '{existing.Id}'). Duplicate debit request was rejected.");
+                }
+
+                var wallet = await LockWalletAsync(walletId, ct)
+                    ?? throw new NotFoundException($"Wallet '{walletId}' was not found.");
+
+                if (wallet.Balance < request.Amount)
+                {
+                    _logger.LogWarning("Insufficient balance for debit. Wallet {WalletId}: current balance {Balance}, requested debit {Amount}",
+                        walletId, wallet.Balance, request.Amount);
+
+                    await transaction.RollbackAsync(ct);
+                    throw new InsufficientBalanceException(
+                        $"Insufficient balance. Current balance is {wallet.Balance}, requested debit is {request.Amount}.");
+                }
+
+                var balanceBefore = wallet.Balance;
+                wallet.Balance -= request.Amount;
+                wallet.UpdatedAt = DateTime.UtcNow;
+
+                var entry = new WalletTransaction
+                {
+                    Id = Guid.NewGuid(),
+                    WalletId = wallet.Id,
+                    Type = TransactionType.Debit,
+                    Amount = request.Amount,
+                    BalanceBefore = balanceBefore,
+                    BalanceAfter = wallet.Balance,
+                    ReferenceId = request.ReferenceId,
+                    Status = TransactionStatus.Success,
+                    Description = request.Description,
+                    CreatedAt = DateTime.UtcNow
+                };
+
+                _dbContext.WalletTransactions.Add(entry);
+
+                await SaveAndCommitAsync(transaction, ct);
+
+                _logger.LogInformation("Debit transaction {TransactionId} completed for wallet {WalletId}. Balance: {BalanceBefore} -> {BalanceAfter}",
+                    entry.Id, wallet.Id, balanceBefore, wallet.Balance);
+
+                return ToTransactionResponse(entry);
             }
-
-            var wallet = await LockWalletAsync(walletId, ct)
-                ?? throw new NotFoundException($"Wallet '{walletId}' was not found.");
-
-            if (wallet.Balance < request.Amount)
+            catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
             {
-                _logger.LogWarning("Insufficient balance for debit. Wallet {WalletId}: current balance {Balance}, requested debit {Amount}",
-                    walletId, wallet.Balance, request.Amount);
+                _logger.LogWarning(ex, "Unique constraint violation during debit transaction for wallet {WalletId}", walletId);
 
-                await transaction.RollbackAsync(ct);
-                throw new InsufficientBalanceException(
-                    $"Insufficient balance. Current balance is {wallet.Balance}, requested debit is {request.Amount}.");
+                await SafeRollbackAsync(transaction, ct);
+                return await HandleRaceOnDuplicateReferenceAsync(walletId, request.ReferenceId, ct);
             }
-
-            var balanceBefore = wallet.Balance;
-            wallet.Balance -= request.Amount;
-            wallet.UpdatedAt = DateTime.UtcNow;
-
-            var entry = new WalletTransaction
-            {
-                Id = Guid.NewGuid(),
-                WalletId = wallet.Id,
-                Type = TransactionType.Debit,
-                Amount = request.Amount,
-                BalanceBefore = balanceBefore,
-                BalanceAfter = wallet.Balance,
-                ReferenceId = request.ReferenceId,
-                Status = TransactionStatus.Success,
-                Description = request.Description,
-                CreatedAt = DateTime.UtcNow
-            };
-
-            _dbContext.WalletTransactions.Add(entry);
-
-            await SaveAndCommitAsync(transaction, ct);
-
-            _logger.LogInformation("Debit transaction {TransactionId} completed for wallet {WalletId}. Balance: {BalanceBefore} -> {BalanceAfter}",
-                entry.Id, wallet.Id, balanceBefore, wallet.Balance);
-
-            return ToTransactionResponse(entry);
-        }
-        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
-        {
-            _logger.LogWarning(ex, "Unique constraint violation during debit transaction for wallet {WalletId}", walletId);
-
-            await SafeRollbackAsync(transaction, ct);
-            return await HandleRaceOnDuplicateReferenceAsync(walletId, request.ReferenceId, ct);
-        }
+        });
     }
-
     public async Task<TransferResponse> TransferAsync(TransferRequest request, CancellationToken ct)
     {
         _logger.LogInformation("Processing transfer from wallet {FromWalletId} to wallet {ToWalletId} with amount " +
@@ -229,131 +239,138 @@ public class WalletService : IWalletService
         if (request.FromWalletId == request.ToWalletId)
             throw new ValidationAppException("Sender and receiver wallet cannot be the same.");
 
-        await using var transaction = await _dbContext.Database.BeginTransactionAsync(ct);
+        var strategy = _dbContext.Database.CreateExecutionStrategy();
 
-        try
+        return await strategy.ExecuteAsync(async () =>
         {
-            var existingDebit = await FindByReferenceAsync(request.FromWalletId, request.ReferenceId, ct);
+            await using var transaction = await _dbContext.Database.BeginTransactionAsync(ct);
 
-            if (existingDebit is not null)
+            try
             {
-                _logger.LogWarning("Duplicate transfer request detected. Reference {ReferenceId} already processed for wallet " +
-                    "{FromWalletId} (transaction {TransactionId})",
-                    request.ReferenceId, request.FromWalletId, existingDebit.Id);
+                var existingDebit = await FindByReferenceAsync(request.FromWalletId, request.ReferenceId, ct);
 
-                await transaction.RollbackAsync(ct);
-                throw new ConflictAppException(
-                    $"A transfer with reference '{request.ReferenceId}' was already processed for wallet " +
-                    $"'{request.FromWalletId}' (transaction id '{existingDebit.Id}'). Duplicate transfer request was rejected.");
+                if (existingDebit is not null)
+                {
+                    _logger.LogWarning("Duplicate transfer request detected. Reference {ReferenceId} already processed for wallet " +
+                        "{FromWalletId} (transaction {TransactionId})",
+                        request.ReferenceId, request.FromWalletId, existingDebit.Id);
+
+                    await transaction.RollbackAsync(ct);
+                    throw new ConflictAppException(
+                        $"A transfer with reference '{request.ReferenceId}' was already processed for wallet " +
+                        $"'{request.FromWalletId}' (transaction id '{existingDebit.Id}'). Duplicate transfer request was rejected.");
+                }
+
+                var (firstId, secondId) = request.FromWalletId.CompareTo(request.ToWalletId) < 0
+                    ? (request.FromWalletId, request.ToWalletId)
+                    : (request.ToWalletId, request.FromWalletId);
+
+                var first = await LockWalletAsync(firstId, ct)
+                    ?? throw new NotFoundException($"Wallet '{firstId}' was not found.");
+                var second = await LockWalletAsync(secondId, ct)
+                    ?? throw new NotFoundException($"Wallet '{secondId}' was not found.");
+
+                var fromWallet = first.Id == request.FromWalletId ? first : second;
+                var toWallet = first.Id == request.ToWalletId ? first : second;
+
+                if (fromWallet.Balance < request.Amount)
+                {
+                    _logger.LogWarning("Insufficient balance for transfer. Wallet {FromWalletId}: current balance " +
+                        "{Balance}, requested transfer {Amount}",
+                        request.FromWalletId, fromWallet.Balance, request.Amount);
+
+                    await transaction.RollbackAsync(ct);
+                    throw new InsufficientBalanceException(
+                        $"Insufficient balance. Current balance is {fromWallet.Balance}, requested transfer is {request.Amount}.");
+                }
+
+                var transferId = Guid.NewGuid();
+                var now = DateTime.UtcNow;
+
+                var fromBalanceBefore = fromWallet.Balance;
+                fromWallet.Balance -= request.Amount;
+                fromWallet.UpdatedAt = now;
+
+                var toBalanceBefore = toWallet.Balance;
+                toWallet.Balance += request.Amount;
+                toWallet.UpdatedAt = now;
+
+                var debitEntry = new WalletTransaction
+                {
+                    Id = Guid.NewGuid(),
+                    WalletId = fromWallet.Id,
+                    Type = TransactionType.Debit,
+                    Amount = request.Amount,
+                    BalanceBefore = fromBalanceBefore,
+                    BalanceAfter = fromWallet.Balance,
+                    ReferenceId = request.ReferenceId,
+                    Status = TransactionStatus.Success,
+                    TransferId = transferId,
+                    CounterpartyWalletId = toWallet.Id,
+                    Description = request.Description,
+                    CreatedAt = now
+                };
+
+                var creditEntry = new WalletTransaction
+                {
+                    Id = Guid.NewGuid(),
+                    WalletId = toWallet.Id,
+                    Type = TransactionType.Credit,
+                    Amount = request.Amount,
+                    BalanceBefore = toBalanceBefore,
+                    BalanceAfter = toWallet.Balance,
+                    ReferenceId = request.ReferenceId,
+                    Status = TransactionStatus.Success,
+                    TransferId = transferId,
+                    CounterpartyWalletId = fromWallet.Id,
+                    Description = request.Description,
+                    CreatedAt = now
+                };
+
+                _dbContext.WalletTransactions.AddRange(debitEntry, creditEntry);
+
+                await SaveAndCommitAsync(transaction, ct);
+
+                _logger.LogInformation("Transfer {TransferId} completed successfully. " +
+                    "From {FromWalletId}: {FromBalanceBefore} -> {FromBalanceAfter}, To {ToWalletId}: {ToBalanceBefore} -> {ToBalanceAfter}",
+                    transferId, request.FromWalletId, fromBalanceBefore, fromWallet.Balance, request.ToWalletId, toBalanceBefore, toWallet.Balance);
+
+                return new TransferResponse
+                {
+                    TransferId = transferId,
+                    Debit = ToTransactionResponse(debitEntry),
+                    Credit = ToTransactionResponse(creditEntry)
+                };
             }
-
-            var (firstId, secondId) = request.FromWalletId.CompareTo(request.ToWalletId) < 0
-                ? (request.FromWalletId, request.ToWalletId)
-                : (request.ToWalletId, request.FromWalletId);
-
-            var first = await LockWalletAsync(firstId, ct)
-                ?? throw new NotFoundException($"Wallet '{firstId}' was not found.");
-            var second = await LockWalletAsync(secondId, ct)
-                ?? throw new NotFoundException($"Wallet '{secondId}' was not found.");
-
-            var fromWallet = first.Id == request.FromWalletId ? first : second;
-            var toWallet = first.Id == request.ToWalletId ? first : second;
-
-            if (fromWallet.Balance < request.Amount)
+            catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
             {
-                _logger.LogWarning("Insufficient balance for transfer. Wallet {FromWalletId}: current balance " +
-                    "{Balance}, requested transfer {Amount}",
-                    request.FromWalletId, fromWallet.Balance, request.Amount);
+                _logger.LogWarning(ex, "Unique constraint violation during transfer from {FromWalletId} to {ToWalletId}",
+                    request.FromWalletId, request.ToWalletId);
 
-                await transaction.RollbackAsync(ct);
-                throw new InsufficientBalanceException(
-                    $"Insufficient balance. Current balance is {fromWallet.Balance}, requested transfer is {request.Amount}.");
+                await SafeRollbackAsync(transaction, ct);
+                var existing = await FindByReferenceAsync(request.FromWalletId, request.ReferenceId, ct);
+
+                if (existing is not null)
+                {
+                    throw new ConflictAppException(
+                        $"A transfer with reference '{request.ReferenceId}' was already processed for wallet " +
+                        $"'{request.FromWalletId}' (transaction id '{existing.Id}'). Duplicate transfer request was rejected.");
+                }
+
+                throw;
             }
-
-            var transferId = Guid.NewGuid();
-            var now = DateTime.UtcNow;
-
-            var fromBalanceBefore = fromWallet.Balance;
-            fromWallet.Balance -= request.Amount;
-            fromWallet.UpdatedAt = now;
-
-            var toBalanceBefore = toWallet.Balance;
-            toWallet.Balance += request.Amount;
-            toWallet.UpdatedAt = now;
-
-            var debitEntry = new WalletTransaction
-            {
-                Id = Guid.NewGuid(),
-                WalletId = fromWallet.Id,
-                Type = TransactionType.Debit,
-                Amount = request.Amount,
-                BalanceBefore = fromBalanceBefore,
-                BalanceAfter = fromWallet.Balance,
-                ReferenceId = request.ReferenceId,
-                Status = TransactionStatus.Success,
-                TransferId = transferId,
-                CounterpartyWalletId = toWallet.Id,
-                Description = request.Description,
-                CreatedAt = now
-            };
-
-            var creditEntry = new WalletTransaction
-            {
-                Id = Guid.NewGuid(),
-                WalletId = toWallet.Id,
-                Type = TransactionType.Credit,
-                Amount = request.Amount,
-                BalanceBefore = toBalanceBefore,
-                BalanceAfter = toWallet.Balance,
-                ReferenceId = request.ReferenceId,
-                Status = TransactionStatus.Success,
-                TransferId = transferId,
-                CounterpartyWalletId = fromWallet.Id,
-                Description = request.Description,
-                CreatedAt = now
-            };
-
-            _dbContext.WalletTransactions.AddRange(debitEntry, creditEntry);
-
-            await SaveAndCommitAsync(transaction, ct);
-
-            _logger.LogInformation("Transfer {TransferId} completed successfully. From {FromWalletId}: {FromBalanceBefore} -> {FromBalanceAfter}, To {ToWalletId}: {ToBalanceBefore} -> {ToBalanceAfter}",
-                transferId, request.FromWalletId, fromBalanceBefore, fromWallet.Balance, request.ToWalletId, toBalanceBefore, toWallet.Balance);
-
-            return new TransferResponse
-            {
-                TransferId = transferId,
-                Debit = ToTransactionResponse(debitEntry),
-                Credit = ToTransactionResponse(creditEntry)
-            };
-        }
-        catch (DbUpdateException ex) when (IsUniqueConstraintViolation(ex))
-        {
-            _logger.LogWarning(ex, "Unique constraint violation during transfer from {FromWalletId} to {ToWalletId}",
-                request.FromWalletId, request.ToWalletId);
-
-            await SafeRollbackAsync(transaction, ct);
-            var existing = await FindByReferenceAsync(request.FromWalletId, request.ReferenceId, ct);
-
-            if (existing is not null)
-            {
-                throw new ConflictAppException(
-                    $"A transfer with reference '{request.ReferenceId}' was already processed for wallet " +
-                    $"'{request.FromWalletId}' (transaction id '{existing.Id}'). Duplicate transfer request was rejected.");
-            }
-
-            throw;
-        }
+        });
     }
 
-    public async Task<PagedResult<TransactionResponse>> GetTransactionHistoryAsync(
-        Guid walletId, TransactionHistoryQuery query, CancellationToken ct)
+    public async Task<PagedResult<TransactionResponse>> GetTransactionHistoryAsync(Guid walletId,
+        TransactionHistoryQuery query, CancellationToken ct)
     {
         _logger.LogInformation("Retrieving transaction history for wallet {WalletId}. Page {Page}, PageSize {PageSize}, " +
             "Type {Type}, FromDate {FromDate}, ToDate {ToDate}",
             walletId, query.Page, query.PageSize, query.Type, query.FromDate, query.ToDate);
 
         var walletExists = await _dbContext.Wallets.AsNoTracking().AnyAsync(w => w.Id == walletId, ct);
+
         if (!walletExists)
             throw new NotFoundException($"Wallet '{walletId}' was not found.");
 
