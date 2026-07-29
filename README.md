@@ -24,7 +24,6 @@ src/MiniWallet.Api/
   Exceptions/    – typed exceptions mapped to HTTP status codes
   Middleware/    – global exception handler
   Migrations/    – EF Core migrations
-postman/         – Postman collection
 ```
 
 ## Running it locally
