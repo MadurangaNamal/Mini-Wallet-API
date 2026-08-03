@@ -57,6 +57,7 @@ builder.Services.AddScoped<IWalletService, WalletService>();
 
 var app = builder.Build();
 
+app.UseHostFiltering();
 app.UseGlobalExceptionHandler();
 
 if (app.Environment.IsDevelopment())

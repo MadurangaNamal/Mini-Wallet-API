@@ -5,6 +5,8 @@ namespace MiniWallet.API.Data;
 
 public class MiniWalletDBContext : DbContext
 {
+    private const string DecimalColumnType = "decimal(18,2)";
+
     public MiniWalletDBContext(DbContextOptions<MiniWalletDBContext> options)
         : base(options)
     {
@@ -33,10 +35,11 @@ public class MiniWalletDBContext : DbContext
             .IsRequired();
 
             entity.Property(w => w.Balance)
-            .HasColumnType("decimal(18,2)");
+            .HasColumnType(DecimalColumnType);
 
             entity.HasIndex(w => w.Email)
             .IsUnique();
+
             entity.HasIndex(w => w.MobileNumber)
             .IsUnique();
         });
@@ -47,13 +50,13 @@ public class MiniWalletDBContext : DbContext
             entity.HasKey(t => t.Id);
 
             entity.Property(t => t.Amount)
-            .HasColumnType("decimal(18,2)");
+            .HasColumnType(DecimalColumnType);
 
             entity.Property(t => t.BalanceBefore)
-            .HasColumnType("decimal(18,2)");
+            .HasColumnType(DecimalColumnType);
 
             entity.Property(t => t.BalanceAfter)
-            .HasColumnType("decimal(18,2)");
+            .HasColumnType(DecimalColumnType);
 
             entity.Property(t => t.ReferenceId)
             .HasMaxLength(100).IsRequired();

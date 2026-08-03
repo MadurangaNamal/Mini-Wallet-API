@@ -1,6 +1,63 @@
-@MiniWallet.API_HostAddress = http://localhost:5033
+# Change this to your actual API host address
+@MiniWallet.API_HostAddress = http://localhost:5033 
+@ContentType = application/json
 
-GET {{MiniWallet.API_HostAddress}}/weatherforecast/
-Accept: application/json
+# Replace these with actual values after creating wallets
+@walletId = 
+@fromWalletId = 
+@toWalletId = 
 
-###
+### Create a new wallet
+POST {{MiniWallet.API_HostAddress}}/api/wallets
+Content-Type: {{ContentType}}
+
+{
+  "name": "Maduranga Namal",
+  "email": "madurangan@gmail.com",
+  "mobileNumber": "+961524015647",
+  "initialBalance": 1000.00
+}
+
+### Get wallet balance
+GET {{MiniWallet.API_HostAddress}}/api/wallets/{{walletId}}/balance
+Accept: {{ContentType}}
+
+### Credit wallet
+POST {{MiniWallet.API_HostAddress}}/api/wallets/{{walletId}}/credit
+Content-Type: {{ContentType}}
+
+{
+  "amount": 500.00,
+  "referenceId": "REF-001",
+  "description": "Initial credit"
+}
+
+### Debit wallet
+POST {{MiniWallet.API_HostAddress}}/api/wallets/{{walletId}}/debit
+Content-Type: {{ContentType}}
+
+{
+  "amount": 100.00,
+  "referenceId": "REF-002",
+  "description": "Payment for services"
+}
+
+### Transfer between wallets
+POST {{MiniWallet.API_HostAddress}}/api/wallets/transfer
+Content-Type: {{ContentType}}
+
+{
+  "fromWalletId": "{{fromWalletId}}",
+  "toWalletId": "{{toWalletId}}",
+  "amount": 250.00,
+  "referenceId": "REF-003",
+  "description": "Transfer between accounts"
+}
+
+### Get transaction history
+GET {{MiniWallet.API_HostAddress}}/api/wallets/{{walletId}}/transactions?page=1&pageSize=20
+Accept: {{ContentType}}
+
+### Get transaction history with filters
+GET {{MiniWallet.API_HostAddress}}/api/wallets/{{walletId}}/transactions?type=Credit&fromDate=2025-01-01&toDate=2025-12-31&page=1&pageSize=10
+Accept: {{ContentType}}
