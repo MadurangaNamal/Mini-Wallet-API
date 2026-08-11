@@ -15,6 +15,8 @@ public class WalletService : IWalletService
     private readonly MiniWalletDBContext _dbContext;
     private readonly ILogger<WalletService> _logger;
 
+    protected MiniWalletDBContext DBContext => _dbContext; // Expose the DBContext for testing purpose
+
     public WalletService(MiniWalletDBContext dbContext, ILogger<WalletService> logger)
     {
         _dbContext = dbContext ?? throw new ArgumentNullException(nameof(dbContext));
@@ -28,6 +30,16 @@ public class WalletService : IWalletService
 
         var email = request.Email.Trim().ToLowerInvariant();
         var mobile = request.MobileNumber.Trim();
+
+        var alreadyExists = await _dbContext.Wallets
+            .AsNoTracking()
+            .AnyAsync(w => w.Email == email || w.MobileNumber == mobile, ct);
+
+        if (alreadyExists)
+        {
+            _logger.LogWarning("Duplicate wallet creation attempt for email {Email} / mobile {Mobile}", email, mobile);
+            throw new ConflictAppException("A wallet already exists for this email or mobile number.");
+        }
 
         var wallet = new Wallet
         {
@@ -409,7 +421,7 @@ public class WalletService : IWalletService
 
     // ---- helpers ----------------------------------------------------------
 
-    private async Task<Wallet?> LockWalletAsync(Guid walletId, CancellationToken ct)
+    protected virtual async Task<Wallet?> LockWalletAsync(Guid walletId, CancellationToken ct)
     {
         return await _dbContext.Wallets
             .FromSqlInterpolated($"SELECT * FROM Wallets WITH (UPDLOCK, ROWLOCK) WHERE Id = {walletId}")
