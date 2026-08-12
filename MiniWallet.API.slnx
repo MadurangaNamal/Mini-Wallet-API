@@ -2,5 +2,6 @@
   <Folder Name="/Solution Items/">
     <File Path=".editorconfig" />
   </Folder>
-  <Project Path="MiniWallet.API.csproj" />
+  <Project Path="src/MiniWallet.API.csproj" />
+  <Project Path="tests/MiniWallet.API.Tests/MiniWallet.API.Tests.csproj" Id="04c2c5f7-edee-460b-af88-90541d9da988" />
 </Solution>
