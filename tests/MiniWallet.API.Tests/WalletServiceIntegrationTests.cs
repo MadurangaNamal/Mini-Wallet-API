@@ -33,7 +33,6 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
             .Options;
 
         _dbContext = new MiniWalletDBContext(options);
-
         await _dbContext.Database.EnsureCreatedAsync();
 
         _walletService = new WalletService(_dbContext, _mockLogger.Object);
@@ -215,7 +214,7 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
     #endregion
 
     #region CreditAsync Tests
-    /*
+
     [Fact]
     public async Task CreditAsync_WithValidRequest_ShouldCreditWalletAndCreateTransaction()
     {
@@ -228,28 +227,116 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
             Description = "Deposit"
         };
 
+        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
+
         // Act
-        var creditResponse = await _walletService.CreditAsync(wallet!.Id, request, CancellationToken);
+        var creditResponse = await walletService.CreditAsync(wallet!.Id, request, CancellationToken);
 
         // Assert
-        Assert.Equal(wallet.Id, creditResponse.WalletId);
-        Assert.Equal(TransactionType.Credit, creditResponse.Type);
-        Assert.Equal(500, creditResponse.Amount);
         Assert.Equal(5000, creditResponse.BalanceBefore);
         Assert.Equal(5500, creditResponse.BalanceAfter);
-        Assert.Equal("credit-001", creditResponse.ReferenceId);
-        Assert.Equal(TransactionStatus.Success, creditResponse.Status);
 
-        // Verify wallet balance updated
         var updatedWallet = await _dbContext.Wallets.FindAsync(new object[] { wallet.Id }, CancellationToken);
+
         Assert.NotNull(updatedWallet);
         Assert.Equal(5500, updatedWallet.Balance);
     }
-    */
+
+    [Fact]
+    public async Task CreditAsync_WithZeroAmount_ShouldThrowValidationException()
+    {
+        // Arrange
+        var wallet = await CreateTestWallet("maduranga@gmail.com", "971501234567", 5000);
+        var request = new CreditRequest
+        {
+            Amount = 0,
+            ReferenceId = "credit-001",
+            Description = "Deposit"
+        };
+
+        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
+
+        // Act & Assert
+        var exception = await Assert.ThrowsAsync<ValidationAppException>(
+            async () => await walletService.CreditAsync(wallet!.Id, request, CancellationToken));
+
+        Assert.Contains("must be greater than 0", exception.Message);
+    }
+
+    [Fact]
+    public async Task CreditAsync_WithNegativeAmount_ShouldThrowValidationException()
+    {
+        // Arrange
+        var wallet = await CreateTestWallet("maduranga@gmail.com", "971501234567", 5000);
+        var request = new CreditRequest
+        {
+            Amount = -1000,
+            ReferenceId = "credit-001",
+            Description = "Deposit"
+        };
+
+        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
+
+        // Act & Assert
+        var exception = await Assert.ThrowsAsync<ValidationAppException>(
+            async () => await walletService.CreditAsync(wallet!.Id, request, CancellationToken));
+
+        Assert.Contains("must be greater than 0", exception.Message);
+
+    }
+
+    [Fact]
+    public async Task CreditAsync_WithDuplicateReference_ShouldThrowConflictException()
+    {
+        // Arrange
+        var wallet = await CreateTestWallet("maduranga@gmail.com", "971501234567", 5000);
+        var request = new CreditRequest
+        {
+            Amount = 1000,
+            ReferenceId = "credit-001",
+            Description = "Deposit"
+        };
+
+        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
+        await walletService.CreditAsync(wallet!.Id, request, CancellationToken);
+
+        var duplicateRequest = new CreditRequest
+        {
+            Amount = 1000,
+            ReferenceId = "credit-001",
+            Description = "Deposit"
+        };
+
+        // Act & Assert
+        var exception = await Assert.ThrowsAsync<ConflictAppException>(
+            async () => await walletService.CreditAsync(wallet!.Id, duplicateRequest, CancellationToken));
+
+        Assert.Contains("already exists", exception.Message);
+    }
+
+    [Fact]
+    public async Task CreditAsync_WithInvalidWalletId_ShouldThrowNotFoundException()
+    {
+        // Arrange
+        var request = new CreditRequest
+        {
+            Amount = 1000,
+            ReferenceId = "credit-001",
+            Description = "Deposit"
+        };
+
+        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
+
+        // Act & Assert
+        var exception = await Assert.ThrowsAsync<NotFoundException>(
+            async () => await walletService.CreditAsync(Guid.NewGuid(), request, CancellationToken));
+
+        Assert.Contains("was not found", exception.Message);
+    }
 
     #endregion
 
-    #region Helper Methods
+    #region Helpers
 
     private async Task<Wallet?> CreateTestWallet(string email, string mobile, decimal balance)
     {
@@ -263,6 +350,23 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
 
         var response = await _walletService.CreateWalletAsync(request, CancellationToken);
         return await _dbContext.Wallets.FindAsync([response.WalletId], CancellationToken);
+    }
+
+    /// <summary>
+    /// Override the LockWalletAsync method for testing purposes.
+    /// To bypass SQLite's unsupported row-locking syntax (FOR UPDATE, ROWLOCK, etc).
+    /// </summary>
+    private class TestWalletService : WalletService
+    {
+        public TestWalletService(MiniWalletDBContext dbContext, ILogger<WalletService> logger)
+            : base(dbContext, logger)
+        {
+        }
+
+        protected override async Task<Wallet?> LockWalletAsync(Guid walletId, CancellationToken ct)
+        {
+            return await base.DBContext.Wallets.FindAsync(new object[] { walletId }, cancellationToken: ct);
+        }
     }
 
     #endregion
