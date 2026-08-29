@@ -109,6 +109,7 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
         // Act & Assert
         var exception = await Assert.ThrowsAsync<ConflictAppException>(
             () => _walletService.CreateWalletAsync(duplicateRequest, CancellationToken));
+
         Assert.Contains("already exists", exception.Message);
     }
 
@@ -137,6 +138,7 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
         // Act & Assert
         var exception = await Assert.ThrowsAsync<ConflictAppException>(
             () => _walletService.CreateWalletAsync(duplicateRequest, CancellationToken));
+
         Assert.Contains("already exists", exception.Message);
     }
 
@@ -233,6 +235,8 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
         var creditResponse = await walletService.CreditAsync(wallet!.Id, request, CancellationToken);
 
         // Assert
+
+        Assert.NotNull(wallet);
         Assert.Equal(5000, creditResponse.BalanceBefore);
         Assert.Equal(5500, creditResponse.BalanceAfter);
 
@@ -257,8 +261,10 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
         var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
 
         // Act & Assert
+
+        Assert.NotNull(wallet);
         var exception = await Assert.ThrowsAsync<ValidationAppException>(
-            async () => await walletService.CreditAsync(wallet!.Id, request, CancellationToken));
+            async () => await walletService.CreditAsync(wallet.Id, request, CancellationToken));
 
         Assert.Contains("must be greater than 0", exception.Message);
     }
@@ -278,8 +284,10 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
         var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
 
         // Act & Assert
+
+        Assert.NotNull(wallet);
         var exception = await Assert.ThrowsAsync<ValidationAppException>(
-            async () => await walletService.CreditAsync(wallet!.Id, request, CancellationToken));
+            async () => await walletService.CreditAsync(wallet.Id, request, CancellationToken));
 
         Assert.Contains("must be greater than 0", exception.Message);
 
@@ -303,13 +311,15 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
         var duplicateRequest = new CreditRequest
         {
             Amount = 1000,
-            ReferenceId = "credit-001",
+            ReferenceId = "credit-001", // same reference ID
             Description = "Deposit"
         };
 
         // Act & Assert
+
+        Assert.NotNull(wallet);
         var exception = await Assert.ThrowsAsync<ConflictAppException>(
-            async () => await walletService.CreditAsync(wallet!.Id, duplicateRequest, CancellationToken));
+            async () => await walletService.CreditAsync(wallet.Id, duplicateRequest, CancellationToken));
 
         Assert.Contains("already exists", exception.Message);
     }
@@ -333,6 +343,164 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
 
         Assert.Contains("was not found", exception.Message);
     }
+
+    #endregion
+
+    #region DebitAsync Tests
+
+    [Fact]
+    public async Task DebitAsync_WithValidRequest_ShouldDebitWalletAndCreateTransaction()
+    {
+        // Arrange
+        var wallet = await CreateTestWallet("maduranga@gmail.com", "971501234567", 5000);
+        var request = new DebitRequest
+        {
+            Amount = 1500,
+            ReferenceId = "debit-001",
+            Description = "Bill payment"
+        };
+
+        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
+
+        // Act
+        var debitResponse = await walletService.DebitAsync(wallet!.Id, request, CancellationToken);
+
+        // Assert
+        Assert.Equal(5000, debitResponse.BalanceBefore);
+        Assert.Equal(3500, debitResponse.BalanceAfter);
+
+        var updatedWallet = await _dbContext.Wallets.FindAsync(new object[] { wallet.Id }, CancellationToken);
+
+        Assert.NotNull(updatedWallet);
+        Assert.Equal(3500, updatedWallet.Balance);
+    }
+
+    [Fact]
+    public async Task DebitAsync_WithInsufficientBalance_ShouldThrowInsufficientBalanceException()
+    {
+        // Arrange
+        var wallet = await CreateTestWallet("maduranga@gmail.com", "971501234567", 5000);
+        var request = new DebitRequest
+        {
+            Amount = 7500,
+            ReferenceId = "debit-001",
+            Description = "Car service payment"
+        };
+
+        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
+
+        // Act & Assert
+
+        Assert.NotNull(wallet);
+        var exception = await Assert.ThrowsAsync<InsufficientBalanceException>(
+            async () => await walletService.DebitAsync(wallet.Id, request, CancellationToken));
+
+        Assert.Contains("Insufficient balance", exception.Message);
+    }
+
+    [Fact]
+    public async Task DebitAsync_WithExactBalance_ShouldDebitSuccessfully()
+    {
+        // Arrange
+        var wallet = await CreateTestWallet("maduranga@gmail.com", "971501234567", 5000);
+        var request = new DebitRequest
+        {
+            Amount = 5000,
+            ReferenceId = "debit-001",
+            Description = "Bill payment"
+        };
+
+        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
+
+        // Act
+        var debitResponse = await walletService.DebitAsync(wallet!.Id, request, CancellationToken);
+
+        // Assert
+        Assert.Equal(5000, debitResponse.BalanceBefore);
+        Assert.Equal(0, debitResponse.BalanceAfter);
+
+        var updatedWallet = await _dbContext.Wallets.FindAsync(new object[] { wallet.Id }, CancellationToken);
+
+        Assert.NotNull(updatedWallet);
+        Assert.Equal(0, updatedWallet.Balance);
+    }
+
+    [Fact]
+    public async Task DebitAsync_WithExactBalance_ShouldNotThrowAnyException()
+    {
+        // Arrange
+        var wallet = await CreateTestWallet("maduranga@gmail.com", "971501234567", 5000);
+        var request = new DebitRequest
+        {
+            Amount = 5000,
+            ReferenceId = "debit-001",
+            Description = "Bill payment"
+        };
+
+        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
+
+        // Act & Assert
+
+        Assert.NotNull(wallet);
+
+        var exception = await Record.ExceptionAsync(() => walletService.DebitAsync(wallet.Id, request, CancellationToken));
+        Assert.Null(exception);
+    }
+
+    [Fact]
+    public async Task DebitAsync_WithDuplicateReference_ShouldThrowConflictException()
+    {
+        // Arrange
+        var wallet = await CreateTestWallet("maduranga@gmail.com", "971501234567", 5000);
+        var request = new DebitRequest
+        {
+            Amount = 1000,
+            ReferenceId = "debit-001",
+            Description = "Bill payment"
+        };
+
+        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
+        await walletService.DebitAsync(wallet!.Id, request, CancellationToken);
+
+        var secondRequest = new DebitRequest
+        {
+            Amount = 1000,
+            ReferenceId = "debit-001", // same reference ID
+            Description = "Bill payment"
+        };
+
+        // Act & Assert
+
+        Assert.NotNull(wallet);
+        var exception = await Assert.ThrowsAsync<ConflictAppException>(
+            async () => await walletService.DebitAsync(wallet.Id, secondRequest, CancellationToken));
+
+        Assert.Contains("already exists", exception.Message);
+    }
+
+    [Fact]
+    public async Task DebitAsync_WithInvalidWalletId_ShouldThrowNotFoundException()
+    {
+        // Arrange
+        var request = new DebitRequest
+        {
+            Amount = 100,
+            ReferenceId = "debit-001",
+            Description = "Mobile Reload"
+        };
+
+        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
+
+        // Act & Assert
+        var exception = await Assert.ThrowsAsync<NotFoundException>(
+            async () => await walletService.DebitAsync(Guid.NewGuid(), request, CancellationToken));
+
+        Assert.Contains("was not found", exception.Message);
+    }
+
+    #endregion
+
+    #region TransferAsync Tests
 
     #endregion
 
@@ -370,4 +538,5 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
     }
 
     #endregion
+
 }
