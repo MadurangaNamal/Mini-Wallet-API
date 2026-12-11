@@ -26,16 +26,16 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         _connection = new SqliteConnection("Data Source=:memory:");
-        await _connection.OpenAsync();
+        await _connection.OpenAsync(CancellationToken.None);
 
         var options = new DbContextOptionsBuilder<MiniWalletDBContext>()
             .UseSqlite(_connection)
             .Options;
 
         _dbContext = new MiniWalletDBContext(options);
-        await _dbContext.Database.EnsureCreatedAsync();
+        await _dbContext.Database.EnsureCreatedAsync(CancellationToken.None);
 
-        _walletService = new WalletService(_dbContext, _mockLogger.Object);
+        _walletService = new WalletService(_dbContext, new SqliteWalletRepository(_dbContext), _mockLogger.Object);
     }
 
     public async ValueTask DisposeAsync()
@@ -229,10 +229,8 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
             Description = "Deposit"
         };
 
-        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
-
         // Act
-        var creditResponse = await walletService.CreditAsync(wallet!.Id, request, CancellationToken);
+        var creditResponse = await _walletService.CreditAsync(wallet!.Id, request, CancellationToken);
 
         // Assert
 
@@ -258,13 +256,11 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
             Description = "Deposit"
         };
 
-        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
-
         // Act & Assert
 
         Assert.NotNull(wallet);
         var exception = await Assert.ThrowsAsync<ValidationAppException>(
-            async () => await walletService.CreditAsync(wallet.Id, request, CancellationToken));
+            async () => await _walletService.CreditAsync(wallet.Id, request, CancellationToken));
 
         Assert.Contains("must be greater than 0", exception.Message);
     }
@@ -281,13 +277,11 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
             Description = "Deposit"
         };
 
-        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
-
         // Act & Assert
 
         Assert.NotNull(wallet);
         var exception = await Assert.ThrowsAsync<ValidationAppException>(
-            async () => await walletService.CreditAsync(wallet.Id, request, CancellationToken));
+            async () => await _walletService.CreditAsync(wallet.Id, request, CancellationToken));
 
         Assert.Contains("must be greater than 0", exception.Message);
 
@@ -305,8 +299,7 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
             Description = "Deposit"
         };
 
-        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
-        await walletService.CreditAsync(wallet!.Id, request, CancellationToken);
+        await _walletService.CreditAsync(wallet!.Id, request, CancellationToken);
 
         var duplicateRequest = new CreditRequest
         {
@@ -319,7 +312,7 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
 
         Assert.NotNull(wallet);
         var exception = await Assert.ThrowsAsync<ConflictAppException>(
-            async () => await walletService.CreditAsync(wallet.Id, duplicateRequest, CancellationToken));
+            async () => await _walletService.CreditAsync(wallet.Id, duplicateRequest, CancellationToken));
 
         Assert.Contains("already exists", exception.Message);
     }
@@ -335,11 +328,9 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
             Description = "Deposit"
         };
 
-        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
-
         // Act & Assert
         var exception = await Assert.ThrowsAsync<NotFoundException>(
-            async () => await walletService.CreditAsync(Guid.NewGuid(), request, CancellationToken));
+            async () => await _walletService.CreditAsync(Guid.NewGuid(), request, CancellationToken));
 
         Assert.Contains("was not found", exception.Message);
     }
@@ -360,10 +351,8 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
             Description = "Bill payment"
         };
 
-        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
-
         // Act
-        var debitResponse = await walletService.DebitAsync(wallet!.Id, request, CancellationToken);
+        var debitResponse = await _walletService.DebitAsync(wallet!.Id, request, CancellationToken);
 
         // Assert
         Assert.Equal(5000, debitResponse.BalanceBefore);
@@ -387,13 +376,10 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
             Description = "Car service payment"
         };
 
-        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
-
         // Act & Assert
-
         Assert.NotNull(wallet);
         var exception = await Assert.ThrowsAsync<InsufficientBalanceException>(
-            async () => await walletService.DebitAsync(wallet.Id, request, CancellationToken));
+            async () => await _walletService.DebitAsync(wallet.Id, request, CancellationToken));
 
         Assert.Contains("Insufficient balance", exception.Message);
     }
@@ -410,10 +396,8 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
             Description = "Bill payment"
         };
 
-        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
-
         // Act
-        var debitResponse = await walletService.DebitAsync(wallet!.Id, request, CancellationToken);
+        var debitResponse = await _walletService.DebitAsync(wallet!.Id, request, CancellationToken);
 
         // Assert
         Assert.Equal(5000, debitResponse.BalanceBefore);
@@ -437,13 +421,10 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
             Description = "Bill payment"
         };
 
-        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
-
         // Act & Assert
-
         Assert.NotNull(wallet);
 
-        var exception = await Record.ExceptionAsync(() => walletService.DebitAsync(wallet.Id, request, CancellationToken));
+        var exception = await Record.ExceptionAsync(() => _walletService.DebitAsync(wallet.Id, request, CancellationToken));
         Assert.Null(exception);
     }
 
@@ -459,8 +440,7 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
             Description = "Bill payment"
         };
 
-        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
-        await walletService.DebitAsync(wallet!.Id, request, CancellationToken);
+        await _walletService.DebitAsync(wallet!.Id, request, CancellationToken);
 
         var secondRequest = new DebitRequest
         {
@@ -473,7 +453,7 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
 
         Assert.NotNull(wallet);
         var exception = await Assert.ThrowsAsync<ConflictAppException>(
-            async () => await walletService.DebitAsync(wallet.Id, secondRequest, CancellationToken));
+            async () => await _walletService.DebitAsync(wallet.Id, secondRequest, CancellationToken));
 
         Assert.Contains("already exists", exception.Message);
     }
@@ -489,11 +469,9 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
             Description = "Mobile Reload"
         };
 
-        var walletService = new TestWalletService(_dbContext, _mockLogger.Object);
-
         // Act & Assert
         var exception = await Assert.ThrowsAsync<NotFoundException>(
-            async () => await walletService.DebitAsync(Guid.NewGuid(), request, CancellationToken));
+            async () => await _walletService.DebitAsync(Guid.NewGuid(), request, CancellationToken));
 
         Assert.Contains("was not found", exception.Message);
     }
@@ -520,23 +498,5 @@ public class WalletServiceIntegrationTests : IAsyncLifetime
         return await _dbContext.Wallets.FindAsync([response.WalletId], CancellationToken);
     }
 
-    /// <summary>
-    /// Override the LockWalletAsync method for testing purposes.
-    /// To bypass SQLite's unsupported row-locking syntax (FOR UPDATE, ROWLOCK, etc).
-    /// </summary>
-    private class TestWalletService : WalletService
-    {
-        public TestWalletService(MiniWalletDBContext dbContext, ILogger<WalletService> logger)
-            : base(dbContext, logger)
-        {
-        }
-
-        protected override async Task<Wallet?> LockWalletAsync(Guid walletId, CancellationToken ct)
-        {
-            return await base.DBContext.Wallets.FindAsync(new object[] { walletId }, cancellationToken: ct);
-        }
-    }
-
     #endregion
-
 }
