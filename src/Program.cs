@@ -10,8 +10,6 @@ builder.Configuration.AddUserSecrets<Program>();
 
 var rawConnectionString = builder.Configuration.GetConnectionString("MiniWalletDbConnection")
             ?? throw new InvalidOperationException("Connection string 'MiniWalletDbConnection' not found.");
-
-// Retrieve the db password from user secrets
 var dbPassword = builder.Configuration["DB_PASSWORD"]
     ?? throw new InvalidOperationException("Database password 'DB_PASSWORD' not found in configuration.");
 
@@ -54,6 +52,7 @@ builder.Services.AddSwaggerGen(c =>
 });
 
 builder.Services.AddScoped<IWalletService, WalletService>();
+builder.Services.AddScoped<IWalletRepository, WalletRepository>();
 
 var app = builder.Build();
 
@@ -78,4 +77,5 @@ using (var scope = app.Services.CreateScope())
     var db = scope.ServiceProvider.GetRequiredService<MiniWalletDBContext>();
     await db.Database.MigrateAsync();
 }
+
 await app.RunAsync();
